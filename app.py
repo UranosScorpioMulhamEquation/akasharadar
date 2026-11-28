@@ -1516,8 +1516,339 @@ def search_symbols(query):
     return out
 
 
+import json
+import time
+import urllib.request
+import urllib.error
+
+
 # ═══════════════════════════════════════════════════════════════
-# محرك التفسير
+# بيانات كونية وفلكية متقدمة لتأويل الأحلام (المنازل القمرية، الناكشاترا، أوقات الرؤيا)
+# ═══════════════════════════════════════════════════════════════
+DREAM_TIME_WINDOWS = [
+    ("sahar", "الثلث الأخير من الليل / السحر (قبل الفجر)", 25,
+     "أصدق أوقات الرؤيا في التراث المأثور لصفاء الروح وسكون الشواغل الحسية."),
+    ("fajr", "بعد الفجر / الصباح الباكر", 20,
+     "وقت انبلاج النور، ويميل إلى التحقق السريع والوضوح الذهني."),
+    ("qailulah", "القيلولة (منتصف النهار)", 18,
+     "وقت سكون الظهيرة، غالباً ما تعبر رؤياه عن وقائع قريبة أو مراجعة يومية."),
+    ("early_night", "أول الليل (قبل منتصف الليل)", 10,
+     "وقت أقرب لامتزاج أحداث اليوم والذاكرة القريبة بحديث النفس."),
+    ("unknown", "غير محدد", 15,
+     "يُعتمد في الترجيح على عمق النوم وصفاء المشهد وشعور الاستيقاظ."),
+]
+
+LUNAR_MANSION_DETAILS = {
+    1: ("سعد متقلب (ناري)", "المريخ", "منزلة البدايات السريعة؛ تدل على حركة مفاجئة أو سفر أو حسم قرار مؤجل."),
+    2: ("ممتزج (ترابي)", "الشمس", "منزلة الكتمان والبذور؛ ما يُرى فيها ينضج في الخفاء قبل ظهوره للعلن."),
+    3: ("سعد جامع (هوائي)", "القمر", "منزلة الثريا المباركة؛ بشارة بالاجتماع والألفة وجمع الشمل والبركة."),
+    4: ("قوي التثبيت (ترابي)", "الزهرة", "منزلة الدبران؛ تدل على ثبات الملك والعمل وتثبيت الأصول والعلاقات."),
+    5: ("ممتزج فكري (هوائي)", "عطارد", "منزلة الهقعة؛ تحمل إشارات للسفر والتواصل وكشف الأسرار الفكرية."),
+    6: ("سعد عاطفي (مائي)", "الزهرة", "منزلة الهنعة؛ ترمز إلى المودة والصلح والأفراح الأسرية والقبول."),
+    7: ("سعد واسع (مائي)", "المشتري", "منزلة الذراع؛ من أصدق منازل السفر والرزق الواسع والتجارة الرابحة."),
+    8: ("للطهارة والشفاء (مائي)", "القمر", "منزلة النثرة؛ تدل على تصفية الخلافات وزوال الهمّ والشفاء النفسي."),
+    9: ("يقظة وحذر (ناري)", "زحل", "منزلة الطرفة؛ تنبّه الرائي من منافس أو عين حاسدة وتدعو للتحصين."),
+    10: ("رفعة وجاه (ناري)", "الشمس", "منزلة الجبهة؛ تدل على المكانة والقيادة والترقية وبروز الاسم."),
+    11: ("قوة ومهابة (ترابي)", "الزهرة", "منزلة الزبرة؛ تدل على تحسن المعيشة ووفرة العطاء وجني ثمار الصبر."),
+    12: ("تحوّل وانتقال (ترابي)", "عطارد", "منزلة الصرفة؛ تشير إلى انصراف حال قديم وبداية دورة حياتية مختلفة."),
+    13: ("عدل وحكمة (هوائي)", "المشتري", "منزلة العواء؛ بشارة برد الحقوق والتوازن والصلح بعد خصومة."),
+    14: ("سعد العلو (هوائي)", "زحل", "منزلة السماك؛ ترمز إلى الارتقاء العلمي والروحي وحفظ المكانة."),
+    15: ("ستر ومغفرة (هوائي)", "المشتري", "منزلة الغفر؛ من أعظم منازل الستر والتوبة والنجاة من الفضيحة والهمّ."),
+    16: ("حساب وميزان (مائي)", "المريخ", "منزلة الزبانا؛ تدعو لضبط الميزان المالي والعاطفي والحذر من التسرع."),
+    17: ("تتويج وعهد (مائي)", "الشمس", "منزلة الإكليل؛ تدل على الميثاق والزواج والمنصب والوفاء بالوعد."),
+    18: ("مكاشفة باطنية (مائي)", "المريخ", "منزلة القلب؛ تعكس ما يعتمل في الصدر بعمق وتنبه لتطهير النية."),
+    19: ("شجاعة ومواجهة (ناري)", "المشتري", "منزلة الشولة؛ تدل على الحسم والانتصار على التردد أو الخصوم."),
+    20: ("نماء ورخاء (ناري)", "الزهرة", "منزلة النعائم؛ تدل على النعم الظاهرة والخيرات المادية والوفرة."),
+    21: ("تأسيس واستقرار (ترابي)", "زحل", "منزلة البلدة؛ تشير إلى السكن والعمارة والاستقرار في بيت أو عمل."),
+    22: ("تضحية وتجاوز (ترابي)", "زحل", "منزلة الذابح؛ تنبه إلى ضرورة التخلي عن عادة أو عبء ليتيسر الفرج."),
+    23: ("سعد السعود الأعظم (هوائي)", "المشتري", "أعظم منازل السعد؛ ترفع درجة البشارة في الرؤيا وتدل على فرج شامل."),
+    24: ("كشف الخفايا (هوائي)", "المريخ", "منزلة سعد الأخبية؛ تدل على انكشاف المستور أو حماية الأسرار الخاصة."),
+    25: ("اختبار وصبر (مائي)", "القمر", "منزلة سعد البلع؛ تدل على هضم الضغوط والنجاة بعد ابتلاء عابر."),
+    26: ("حركة وسعي (ناري)", "المريخ", "منزلة سعد الذابح/السعي؛ تدعو للمبادرة المدروسة وعدم التأجيل."),
+    27: ("تفرغ وبداية نقية (مائي)", "المشتري", "منزلة الفرغ المقدم؛ تدل على تدفق الرزق والعلم وصفاء البصيرة."),
+    28: ("ختام مبارك (مائي)", "زحل", "منزلة الفرغ المؤخر؛ تشير إلى إغلاق فصل قديم وبداية حصاد مستحق."),
+}
+
+NAKSHATRA_NAMES = [
+    "أشويني (Ashwini)", "بهاراني (Bharani)", "كريتيكا (Krittika)", "روهيني (Rohini)",
+    "مريغاشيرا (Mrigashira)", "أردرا (Ardra)", "بونارفاسو (Punarvasu)", "بوشيا (Pushya)",
+    "أشليشا (Ashlesha)", "ماغا (Magha)", "بورفا فالغوني (Purva Phalguni)", "أوتارا فالغوني (Uttara Phalguni)",
+    "هاستا (Hasta)", "شيترا (Chitra)", "سواتي (Swati)", "فيشاخا (Vishakha)",
+    "أنورادها (Anuradha)", "جييشتا (Jyeshtha)", "مولا (Mula)", "بورفا أشادها (Purva Ashadha)",
+    "أوتارا أشادها (Uttara Ashadha)", "شرافانا (Shravana)", "دهانيشتا (Dhanishta)", "شاتابيشا (Shatabhisha)",
+    "بورفا بهادرا (Purva Bhadrapada)", "أوتارا بهادرا (Uttara Bhadrapada)", "ريفاتي (Revati)",
+]
+
+DREAM_DASHA_LORDS = [
+    "كيتو (Ketu - الجذور والكارما)",
+    "الزهرة (Venus - العلاقات والرخاء)",
+    "الشمس (Sun - الروح والقيادة)",
+    "القمر (Moon - العقل والمشاعر)",
+    "المريخ (Mars - الطاقة والصراع)",
+    "راهو (Rahu - الشغف والتطور)",
+    "المشتري (Jupiter - الحكمة والثروة)",
+    "زحل (Saturn - العدالة والكارما الثقيلة)",
+    "عطارد (Mercury - الفكر والاتصال)",
+]
+
+DREAM_VEDIC_SIGNS = [
+    "الحمل (Mesha)", "الثور (Vrishabha)", "الجوزاء (Mithuna)", "السرطان (Karka)",
+    "الأسد (Simha)", "العذراء (Kanya)", "الميزان (Tula)", "العقرب (Vrischika)",
+    "القوس (Dhanu)", "الجدي (Makara)", "الدلو (Kumbha)", "الحوت (Meena)",
+]
+
+
+def _calculate_arabic_abjad(text):
+    return sum(ABJAD_DICT.get(ch, 0) for ch in (text or ""))
+
+
+def _reduce_dream_to_22(num):
+    num = abs(int(num))
+    while num > 22:
+        num = sum(int(d) for d in str(num))
+    return 22 if num == 0 else num
+
+
+def compute_dream_cosmic_profile(name, mother_name, birth_date_str, dream_date_str, dream_time_id, pairs, notes, depth, feeling, lexicon_score):
+    name_abjad = _calculate_arabic_abjad((name or "") + (mother_name or ""))
+    symbols_text = " ".join(sym for _, sym in pairs)
+    symbols_abjad = _calculate_arabic_abjad(f"{symbols_text} {notes or ''}")
+    dream_abjad_total = (name_abjad + symbols_abjad) or 78
+
+    mod_12 = ((dream_abjad_total - 1) % 12) + 1
+    zodiac = ZODIAC_MAP.get(mod_12, "الحمل")
+    zodiac_degree = (dream_abjad_total % 30) or 30
+    mansion_num = (dream_abjad_total % 28) or 28
+    mansion_name = LUNAR_MANSIONS.get(mansion_num, "الشرطان")
+    mansion_nature, mansion_planet, mansion_dream_meaning = LUNAR_MANSION_DETAILS.get(mansion_num, LUNAR_MANSION_DETAILS[1])
+
+    mod_4 = (dream_abjad_total % 4) or 4
+    elements = {
+        1: "ناري (حار يابس — دلالة سرعة ومبادرة)",
+        2: "ترابي (بارد يابس — دلالة ثبات ومال وأصول)",
+        3: "هوائي (حار رطب — دلالة فكر وسفر وأخبار)",
+        4: "مائي (بارد رطب — دلالة مشاعر وحدس وصفاء)",
+    }
+    missing_elements = {
+        1: "الماء (تحتاج الرؤيا إلى تهدئة الانفعال والتأمل قبل الحكم)",
+        2: "الهواء (تحتاج الرؤيا إلى مرونة وحوار وتوسيع النظرة)",
+        3: "التراب (تحتاج الرؤيا إلى ترسيخ الخطط على أرض الواقع)",
+        4: "النار (تحتاج الرؤيا إلى عزيمة ومبادرة لتحريك السكون)",
+    }
+
+    d_str_clean = (dream_date_str or "").strip()
+    d_obj = None
+    for fmt in ("%Y-%m", "%Y-%m-%d"):
+        try:
+            d_obj = datetime.strptime(d_str_clean, fmt)
+            break
+        except Exception:
+            continue
+    if d_obj is None:
+        d_obj = datetime.now()
+
+    y, m, d = d_obj.year, d_obj.month, 1
+    if m <= 2:
+        y -= 1
+        m += 12
+    A = y // 100
+    B = 2 - A + (A // 4)
+    jd = int(365.25 * (y + 4716)) + int(30.6001 * (m + 1)) + d + B - 1524.5
+    ayanamsa = 23.85 + (d_obj.year - 2000 + d_obj.month / 12.0) * (50.27 / 3600.0)
+    moon_approx = (218.316 + 13.176396 * (jd - 2451545.0)) % 360
+    moon_sidereal = (moon_approx - ayanamsa) % 360
+    moon_sign_idx = int(moon_sidereal // 30) % 12
+    nakshatra_idx = int(moon_sidereal // (360.0 / 27.0)) % 27
+    ruler_idx = nakshatra_idx % 9
+
+    birth_bonus = 0
+    if birth_date_str:
+        birth_bonus = sum(int(part) for part in birth_date_str.split("-") if part.isdigit())
+    dream_arcana = _reduce_dream_to_22((d_obj.year % 22) + d_obj.month + (dream_abjad_total % 99) + (birth_bonus % 22))
+    dream_arcana_desc = MasterKarmicEngineWithAntardasha.ENERGY_MEANINGS.get(dream_arcana, "طاقة أكاشية متفردة.")
+
+    tw = next((w for w in DREAM_TIME_WINDOWS if w[0] == dream_time_id), DREAM_TIME_WINDOWS[-1])
+    reliability = tw[2] + (35 if depth == DEPTH_DEEP else 12)
+    if feeling == FEEL_OK:
+        reliability += 25
+    elif feeling == FEEL_MIX:
+        reliability += 16
+    else:
+        reliability += 18
+    reliability += min(15, max(0, 8 + lexicon_score * 2))
+    reliability = min(98, max(25, reliability))
+
+    if reliability >= 78:
+        reliability_label = "درجة صدق ووضوح عالية (رؤيا معتبرة)"
+    elif reliability >= 55:
+        reliability_label = "درجة دلالة متوسطة (تمزج الرمز بحديث النفس)"
+    else:
+        reliability_label = "طغيان الطابع النفسي (أقرب لحديث النفس)"
+
+    if mod_4 == 1:
+        timing_horizon = "تحقق قريب المدى (أيام إلى بضعة أسابيع) لطبيعة العنصر الناري المتسارعة."
+    elif mod_4 == 3:
+        timing_horizon = "تحقق عبر خبر أو تواصل في المدى القريب–المتوسط (أسابيع)."
+    elif mod_4 == 4:
+        timing_horizon = "تدرّج عاطفي وحدسي متوسط المدى (من شهر إلى ثلاثة أشهر)."
+    else:
+        timing_horizon = "ترسّخ طويل الأمد يرتبط ببناء واقعي أو تحول مستقر (موسمي)."
+
+    dom_short = elements[mod_4].split("(")[0].strip()
+    miss_short = missing_elements[mod_4].split("(")[0].strip()
+    if birth_date_str or mother_name:
+        element_harmony = f"بتقاطع اسم الرائي ({name}) مع رموز الحلم في برج {zodiac}، يظهر رنين {dom_short} يتطلب موازنة عنصر {miss_short}."
+    else:
+        element_harmony = f"تتسم طاقة الحلم بكونها ذات طبع {dom_short} في المنزلة القمرية ({mansion_name})."
+
+    prescriptions = {
+        1: "الإكثار من اسم الله (يا سلام، يا حفيظ) وقراءة سورة الشرح وآية الكرسي لتهدئة الطبع الناري.",
+        2: "قراءة سورة الواقعة أو الفاتحة سبعاً مع الصدقة الخفية لتليين الثقل الترابي وفتح الرزق.",
+        3: "المداومة على المعوذتين وسورة يس عند الصباح لتثبيت الخواطر الهوائية.",
+        4: "قراءة سورة البقرة أو خواتيمها وأذكار النوم على طهارة لتصفية الرؤى المائية.",
+    }
+
+    return {
+        "dream_abjad_total": dream_abjad_total,
+        "name_abjad": name_abjad,
+        "symbols_abjad": symbols_abjad,
+        "zodiac": zodiac,
+        "zodiac_degree": zodiac_degree,
+        "mansion_num": mansion_num,
+        "mansion_name": mansion_name,
+        "mansion_nature": mansion_nature,
+        "mansion_planet": mansion_planet,
+        "mansion_dream_meaning": mansion_dream_meaning,
+        "dominant_element": elements[mod_4],
+        "missing_element": missing_elements[mod_4],
+        "element_harmony": element_harmony,
+        "dream_arcana": dream_arcana,
+        "dream_arcana_desc": dream_arcana_desc,
+        "vedic_moon_sign": DREAM_VEDIC_SIGNS[moon_sign_idx],
+        "nakshatra_name": NAKSHATRA_NAMES[nakshatra_idx],
+        "vedic_ruler": DREAM_DASHA_LORDS[ruler_idx],
+        "dream_time_label": tw[1],
+        "dream_time_desc": tw[3],
+        "reliability_score": reliability,
+        "reliability_label": reliability_label,
+        "timing_horizon": timing_horizon,
+        "spiritual_prescription": prescriptions[mod_4],
+    }
+
+
+def _build_fallback_cosmic_synthesis(name, gender, status, cat, cls, entries, related, hits, cosmic):
+    all_syms = entries + related
+    sym_names = "، ".join(s["symbol"] for s in all_syms) or "السياق العام للمنام"
+    cat_clean = cat.split(" ", 1)[-1] if " " in cat else cat
+
+    if all_syms:
+        sym_details = "\n".join(f"• {s['symbol']}: {s['meaning'].replace(chr(10), ' ')}" for s in all_syms)
+    else:
+        sym_details = "• تم الاعتماد على دلالة المجال العام والبصمة الكونية للرؤيا."
+
+    status_txt = f" ({status})" if status != STATUS_OPTIONS[0] else ""
+    return {
+        "source": "cosmic-engine",
+        "executive_synthesis": (
+            f"يا {name}، عند دمج الرموز المرئية ({sym_names}) مع معطيات مجال «{cat_clean}» وتصنيف الرؤيا ({cls})، "
+            f"يظهر أن المنام لا يقف عند مجرد حدث عابر، بل يشكل منظومة دلالية متكاملة. تشير القراءة التركيبية إلى أن العقل الباطن "
+            f"والرسالة الرمزية يلتقيان عند نقطة تحوّل مرتبطة بمسارك الحالي{status_txt}، حيث تتآلف الرموز الكلاسيكية مع ترددات الجمل الكبير "
+            f"والمنزلة القمرية ({cosmic['mansion_name']}) لترسم ملامح المرحلة القادمة."
+        ),
+        "classical_tradition_reading": (
+            f"وفق أصول التعبير عند ابن سيرين والنابلسي وابن شاهين، تُوزن الرؤيا بحال الرائي أولاً ثم بخواتيم المشهد:\n"
+            f"{sym_details}\nوعليه، فإن اجتماع هذه الرموز في وقت ({cosmic['dream_time_label']}) يرجح كفة الدلالة الواقعية بنسبة ({cosmic['reliability_score']}%)."
+        ),
+        "cosmic_and_vedic_alignment": (
+            f"على المستوى الفلكي الفيدي، يقع رصد القمر السديري عند وقوع الرؤيا في برج {cosmic['vedic_moon_sign']} ضمن منزلة ناكشاترا "
+            f"({cosmic['nakshatra_name']}) تحت حكم كوكب {cosmic['vedic_ruler']}. وبالتوازي مع المنزلة القمرية العربية رقم "
+            f"({cosmic['mansion_num']}: {cosmic['mansion_name']} — {cosmic['mansion_nature']})، فإن دلالة هذه المنزلة تؤكد: "
+            f"{cosmic['mansion_dream_meaning']} كما تحمل الرؤيا طاقة الأركانا #{cosmic['dream_arcana']} ({cosmic['dream_arcana_desc']})."
+        ),
+        "letter_science_and_elements": (
+            f"بلغ المجموع العددي بحساب الجمل الكبير للرؤيا والاسم ({cosmic['dream_abjad_total']}) — حيث حمل الاسم قيمة ({cosmic['name_abjad']}) "
+            f"والرموز قيمة ({cosmic['symbols_abjad']}). يستقر الطالع الحرفي للرؤيا في الدرجة ({cosmic['zodiac_degree']}) من برج {cosmic['zodiac']}، "
+            f"بطبع غالب هو ({cosmic['dominant_element']}). ولإتمام التوازن الطاقي يُنصح بتقوية العنصر المكمل: {cosmic['missing_element']}."
+        ),
+        "psychological_archetypes": (
+            f"من زاوية علم النفس التحليلي والأنماط الأولية، يعكس هذا المنام حواراً داخلياً بين الرغبة في الأمان والوضوح وبين مخاوف المرحلة الراهنة "
+            f"في محور «{cat_clean}». إن استحضار هذه الصور في الوعي الليلي يمثل محاولة من الذات العميقة لإعادة ترتيب الأولويات وتحويل التوتر الكامن إلى وعي عملي."
+        ),
+        "manifestation_timeline": (
+            f"تشير المعطيات الكونية ({cosmic['timing_horizon']}) مع وزن موثوقية ({cosmic['reliability_score']}% — {cosmic['reliability_label']}) "
+            f"إلى أن الأثر العملي أو البوادر الملموسة لهذا المنام تتكشف تدريجياً تبعاً لسعيك الشخصي ويقظتك للتفاصيل دون تعجّل."
+        ),
+        "spiritual_and_practical_guidance": [
+            cosmic["spiritual_prescription"],
+            "تدوين هذا المنام وملاحظة أي إشارات متكررة خلال الأيام السبعة التالية قبل اتخاذ قرارات جذرية.",
+            "الموازنة بين الأخذ بالأسباب العملية في اليقظة والالتزام بأذكار النوم على طهارة.",
+        ],
+        "key_warnings_and_opportunities": [
+            f"الفرصة الكامنة: الاستفادة من طاقة الأركانا #{cosmic['dream_arcana']} والمنزلة ({cosmic['mansion_name']}) في تنظيم مسارك بوضوح.",
+            f"نقطة الانتباه: {cosmic['missing_element']}.",
+        ],
+    }
+
+
+def generate_ai_dream_synthesis(name, gender, status, cat, cls, feeling, depth, entries, related, hits, notes, cosmic):
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return _build_fallback_cosmic_synthesis(name, gender, status, cat, cls, entries, related, hits, cosmic)
+
+    prompt_payload = {
+        "dreamer": {"name": name, "gender": gender, "status": status},
+        "context": {"category": cat, "classification": cls, "feeling": feeling, "depth": depth, "narrative": notes},
+        "symbols": [{"symbol": s["symbol"], "cat": s["cat"], "meaning": s["meaning"]} for s in (entries + related)],
+        "lexicon_hits": hits,
+        "cosmic_data": cosmic,
+    }
+    system_prompt = (
+        "أنت باحث واستشاري خبير في علوم تفسير الأحلام التراثية (ابن سيرين، النابلسي، ابن شاهين) "
+        "وعلم الحرف والجفر والمنازل القمرية والتنجيم الهندي الفيدي وسجلات الأكاشا وعلم النفس التحليلي. "
+        "أعد JSON عربياً فقط يحتوي المفاتيح: executive_synthesis, classical_tradition_reading, "
+        "cosmic_and_vedic_alignment, letter_science_and_elements, psychological_archetypes, "
+        "manifestation_timeline (نصوص مفصلة وعميقة), spiritual_and_practical_guidance (مصفوفة من 4 نقاط), "
+        "key_warnings_and_opportunities (مصفوفة من 3 نقاط). استخدم الأرقام الكونية المزوّدة بدقة دون اختلاق."
+    )
+    body = {
+        "system_instruction": {"parts": [{"text": system_prompt}]},
+        "contents": [{"role": "user", "parts": [{"text": json.dumps(prompt_payload, ensure_ascii=False)}]}],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "thinkingConfig": {"thinkingLevel": "LOW"},
+        },
+    }
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key={api_key}"
+    payload_bytes = json.dumps(body).encode("utf-8")
+    for attempt in range(2):
+        try:
+            req = urllib.request.Request(
+                url,
+                data=payload_bytes,
+                headers={"Content-Type": "application/json", "User-Agent": "aistudio-build"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+            text_out = raw["candidates"][0]["content"]["parts"][0]["text"]
+            parsed = json.loads(text_out)
+            parsed["source"] = "gemini"
+            return parsed
+        except urllib.error.HTTPError as exc:
+            if attempt == 0 and exc.code in (429, 503):
+                time.sleep(0.8)
+                continue
+            return _build_fallback_cosmic_synthesis(name, gender, status, cat, cls, entries, related, hits, cosmic)
+        except Exception:
+            if attempt == 0:
+                time.sleep(0.8)
+                continue
+            return _build_fallback_cosmic_synthesis(name, gender, status, cat, cls, entries, related, hits, cosmic)
+    return _build_fallback_cosmic_synthesis(name, gender, status, cat, cls, entries, related, hits, cosmic)
+
+
+# ═══════════════════════════════════════════════════════════════
+# محرك التفسير المدمج
 # ═══════════════════════════════════════════════════════════════
 def classify(depth, feeling):
     if depth == DEPTH_LIGHT:
@@ -1544,7 +1875,8 @@ def status_note(cat, status, gender):
     return notes.get(status, "")
 
 
-def interpret(name, gender, status, main_cat, pairs, depth, feeling, notes):
+def interpret(name, gender, status, main_cat, pairs, depth, feeling, notes,
+              dream_date_str=None, dream_time_id="sahar", mother_name="", birth_date_str="", use_ai=True):
     cls, cls_desc = classify(depth, feeling)
     analysis = analyze_details(notes, exclude=pairs)
     entries = []
@@ -1567,7 +1899,6 @@ def interpret(name, gender, status, main_cat, pairs, depth, feeling, notes):
         entries.append(make_entry(cat, sym))
     related_entries = [make_entry(c, s, True) for c, s in analysis["related"]]
 
-    # خلاصة
     sc = analysis["score"]
     cat_name = main_cat.split(" ", 1)[-1]
     if depth == DEPTH_LIGHT:
@@ -1608,100 +1939,188 @@ def interpret(name, gender, status, main_cat, pairs, depth, feeling, notes):
             "عدم قصّها إلا على عالم أو ناصح أو حبيب.",
             "حسن الظن بالله والعمل بما فيه الخير.",
         ]
+
+    d_str = (dream_date_str or datetime.now().strftime("%Y-%m"))[:7]
+    cosmic = compute_dream_cosmic_profile(
+        name, mother_name, birth_date_str, d_str, dream_time_id, pairs, notes, depth, feeling, sc
+    )
+    if use_ai:
+        synthesis = generate_ai_dream_synthesis(
+            name, gender, status, main_cat, cls, feeling, depth, entries, related_entries, analysis["hits"], notes, cosmic
+        )
+    else:
+        synthesis = _build_fallback_cosmic_synthesis(
+            name, gender, status, main_cat, cls, entries, related_entries, analysis["hits"], cosmic
+        )
+
     return {
         "name": name, "gender": gender, "status": status, "cat": main_cat, "depth": depth, "feeling": feeling,
+        "dream_date": d_str, "dream_time_id": dream_time_id, "mother_name": mother_name, "birth_date": birth_date_str,
         "class": cls, "class_desc": cls_desc, "intro": DB[main_cat]["intro"],
         "entries": entries, "related": related_entries, "hits": analysis["hits"], "score": sc,
         "summary": summary, "etiquette": etiquette, "notes": notes,
+        "cosmic": cosmic, "synthesis": synthesis,
         "time": datetime.now().strftime("%Y-%m-%d  %H:%M"),
     }
 
 
-
 # ═══════════════════════════════════════════════════════════════
-# التقرير القابل للطباعة
+# التقرير القابل للطباعة (موسّع: ذكاء اصطناعي + رموز + بيانات كونية)
 # ═══════════════════════════════════════════════════════════════
 def build_dream_report_html(r):
     e = html.escape
-    colors = {"good": "#2e7d32", "warn": "#c62828", "mix": "#ef6c00", "neutral": "#455a64"}
+    colors = {"good": "#14532D", "warn": "#9A3412", "mix": "#B45309", "neutral": "#475569"}
 
     def item_block(it):
         g = f'<div class="gnote">ملاحظة حسب الجنس: {e(it["gender"])}</div>' if it["gender"] else ""
         cat_name = e(it["cat"].split(" ", 1)[-1])
-        return (f'<div class="item" style="border-right-color:{colors[it["tone"]]}">'
-                f'<h4>{e(it["symbol"])} <small>({cat_name})</small></h4>'
+        return (f'<div class="symbol-card" style="border-right-color:{colors[it["tone"]]}">'
+                f'<div class="symbol-head"><h4>{e(it["symbol"])}</h4><span class="symbol-cat">{cat_name}</span></div>'
                 f'<p>{e(it["meaning"]).replace(chr(10), "<br>")}</p>{g}</div>')
 
     rows = "".join(item_block(it) for it in r["entries"])
-    related = ""
-    if r["related"]:
-        related = "<h3>رموز استُخرجت من تفاصيلك</h3>" + "".join(item_block(it) for it in r["related"])
-    hits = ""
-    if r["hits"]:
-        sign = {1: "▲ يميل للخير", -1: "▼ يميل للتحذير", 0: "● محايد"}
-        hits = "<h3>دلالات الكلمات في وصفك</h3><ul>" + "".join(
-            f'<li><b>{e(h["label"])}</b> ({sign[h["pol"]]}): {e(h["meaning"])}</li>' for h in r["hits"]) + "</ul>"
-    notes = f'<h3>وصف صاحب الحلم</h3><p style="line-height:1.9">{e(r["notes"])}</p>' if r["notes"].strip() else ""
     eti = ""
     if r["etiquette"]:
-        eti = "<h3>آداب الرؤيا</h3><ul>" + "".join(f"<li>{e(x)}</li>" for x in r["etiquette"]) + "</ul>"
+        eti = "<h3>الآداب النبوية والممارسات المأثورة بعد الرؤيا</h3><ul class='clean-list'>" + "".join(f"<li>{e(x)}</li>" for x in r["etiquette"]) + "</ul>"
+
     status_row = f'<tr><td class="k">الحالة الاجتماعية</td><td>{e(r["status"])}</td></tr>' if r["status"] != STATUS_OPTIONS[0] else ""
+    birth_row = f'<tr><td class="k">تاريخ الميلاد المرتبط</td><td>{e(r.get("birth_date", ""))}</td></tr>' if r.get("birth_date") else ""
+
+    c = r["cosmic"]
+    s = r["synthesis"]
+    badge_text = "تحليل مدمج: الذكاء الاصطناعي + الرموز الكونية" if s.get("source") == "gemini" else "تحليل كوني وأبجدي مدمج"
+
+    guidance_html = "".join(f"<li>{e(item)}</li>" for item in s.get("spiritual_and_practical_guidance", []))
+    warn_opp_html = "".join(f"<li>{e(item)}</li>" for item in s.get("key_warnings_and_opportunities", []))
+
     return f"""<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">
+<title>التقرير التحليلي الشامل لتفسير الرؤيا - {e(r["name"])}</title>
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap');
-body{{font-family:'Cairo','Tahoma',sans-serif;background:#fff;color:#222;margin:0;padding:20px;direction:rtl}}
-.sheet{{max-width:800px;margin:auto;border:2px solid #4a3b7c;border-radius:14px;padding:26px}}
-h1{{text-align:center;color:#4a3b7c;margin:0 0 4px}} .sub{{text-align:center;color:#777;font-size:13px;margin-bottom:16px}}
-h3{{color:#4a3b7c;border-bottom:1px solid #ddd;padding-bottom:4px;margin-top:22px}}
-table{{width:100%;border-collapse:collapse;font-size:14px}} td{{border:1px solid #ddd;padding:7px 10px}} td.k{{background:#f3f0fa;width:32%;font-weight:600}}
-.item{{border-right:5px solid #999;background:#fafafa;padding:8px 14px;margin:10px 0;border-radius:6px;page-break-inside:avoid}}
-.item h4{{margin:0 0 4px;color:#333}} .item small{{color:#888;font-weight:400}} .item p{{margin:0;line-height:1.9;font-size:14px}} .gnote{{margin-top:6px;font-size:13px;color:#4a3b7c}}
-.badge{{display:inline-block;background:#4a3b7c;color:#fff;border-radius:20px;padding:3px 14px;font-size:14px}}
-.summary{{background:#f3f0fa;border-radius:8px;padding:12px 16px;line-height:1.9}}
-li{{line-height:1.9;font-size:14px}}
-.foot{{margin-top:24px;font-size:12px;color:#888;text-align:center;border-top:1px dashed #ccc;padding-top:10px;line-height:1.8}}
-.btn{{display:block;margin:0 auto 14px;background:#4a3b7c;color:#fff;border:0;border-radius:8px;padding:10px 26px;font-family:inherit;font-size:15px;cursor:pointer}}
-@media print{{.btn{{display:none}} body{{padding:0}} .sheet{{border:0}}}}
+@import url('https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Cairo:wght@400;600;700&display=swap');
+*{{box-sizing:border-box}}
+body{{font-family:'Cairo','Tahoma',sans-serif;background:#F7F4EE;color:#1C1917;margin:0;padding:24px;direction:rtl}}
+.sheet{{max-width:900px;margin:auto;background:#fff;border:1px solid #D6CEBE;border-radius:12px;padding:36px 40px;box-shadow:0 12px 36px rgba(28,25,23,.08)}}
+.doc-header{{text-align:center;border-bottom:2px solid #1E3A8A;padding-bottom:18px;margin-bottom:24px}}
+.doc-kicker{{font-size:12px;color:#78350F;font-weight:600;margin-bottom:6px}}
+h1{{font-family:'Amiri',serif;color:#1E3A8A;margin:0 0 6px;font-size:32px}} .sub{{color:#57534E;font-size:13px}}
+h3{{font-family:'Amiri',serif;color:#1E3A8A;border-bottom:1px solid #E7E5E4;padding-bottom:6px;margin-top:28px;margin-bottom:12px;font-size:21px}}
+.data-table{{width:100%;border-collapse:collapse;font-size:14px;margin-bottom:12px}}
+.data-table th,.data-table td{{border:1px solid #E7E5E4;padding:9px 12px;text-align:right;vertical-align:top}}
+.data-table th{{background:#FBF9F5;color:#1E3A8A;font-weight:700}}
+.data-table td.k{{background:#FBF9F5;width:30%;font-weight:700;color:#44403C}}
+.cosmic-grid{{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:14px 0 20px}}
+.cosmic-cell{{border:1px solid #E7E5E4;background:#FBF9F5;border-radius:8px;padding:12px 14px;page-break-inside:avoid}}
+.cosmic-label{{font-size:12px;color:#78716C;margin-bottom:4px}}
+.cosmic-val{{font-size:15px;font-weight:700;color:#1E3A8A;line-height:1.5}}
+.cosmic-sub{{font-size:12px;color:#57534E;margin-top:4px;line-height:1.5}}
+.meter-box{{background:#FBF9F5;border:1px solid #D6CEBE;border-radius:8px;padding:14px 18px;margin:14px 0}}
+.meter-top{{display:flex;justify-content:space-between;font-weight:700;font-size:14px;margin-bottom:8px}}
+.meter-track{{height:10px;background:#E7E5E4;border-radius:999px;overflow:hidden}}
+.meter-fill{{height:100%;background:linear-gradient(90deg,#1E3A8A,#78350F)}}
+.symbol-card{{border:1px solid #E7E5E4;border-right:4px solid #1E3A8A;background:#FAFAF9;padding:12px 16px;margin:10px 0;border-radius:8px;page-break-inside:avoid}}
+.symbol-head{{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px}}
+.symbol-head h4{{margin:0;color:#1C1917;font-size:16px}} .symbol-cat{{font-size:12px;color:#78716C}}
+.symbol-card p{{margin:0;line-height:1.9;font-size:14px;color:#292524}} .gnote{{margin-top:6px;font-size:13px;color:#1E3A8A;font-weight:600}}
+.narrative-box{{background:#FBF9F5;border:1px solid #E7E5E4;border-radius:8px;padding:14px 18px;line-height:1.95;font-size:15px}}
+.ai-section{{background:#fff;border:1px solid #E7E5E4;border-radius:8px;padding:14px 18px;margin-bottom:12px;page-break-inside:avoid}}
+.ai-title{{font-weight:700;color:#78350F;font-size:15px;margin-bottom:6px}}
+.ai-body{{margin:0;line-height:1.95;font-size:14.5px;color:#292524;white-space:pre-line}}
+.summary-box{{background:#F0F4FA;border:1px solid #BFDBFE;border-radius:8px;padding:16px 20px;line-height:1.95;font-size:15px;color:#1E293B}}
+.clean-list{{margin:8px 0 0;padding-right:20px}} .clean-list li{{line-height:1.9;font-size:14px;margin-bottom:4px}}
+.foot{{margin-top:30px;font-size:12px;color:#78716C;text-align:center;border-top:1px dashed #D6CEBE;padding-top:14px;line-height:1.85}}
+.btn{{display:block;margin:0 auto 16px;background:#1E3A8A;color:#fff;border:0;border-radius:8px;padding:10px 28px;font-family:inherit;font-size:15px;font-weight:600;cursor:pointer}}
+@media print{{.btn{{display:none}} body{{padding:0;background:#fff}} .sheet{{border:0;box-shadow:none;padding:12px}}}}
 </style></head><body>
-<button class="btn" onclick="window.print()">🖨️ طباعة التقرير</button>
+<button class="btn" onclick="window.print()">🖨️ طباعة التقرير المفصّل أو حفظه PDF</button>
 <div class="sheet">
-<h1>🌙 تقرير تفسير الحلم</h1><div class="sub">{e(r["time"])}</div>
-<h3>بيانات صاحب الحلم</h3>
-<table>
-<tr><td class="k">الاسم</td><td>{e(r["name"])}</td></tr>
-<tr><td class="k">الجنس</td><td>{e(r["gender"])}</td></tr>
-{status_row}
-<tr><td class="k">مجال الحلم</td><td>{e(r["cat"])}</td></tr>
-<tr><td class="k">الحالة بعد الاستيقاظ</td><td>{e(r["feeling"])}</td></tr>
-<tr><td class="k">عمق النوم</td><td>{e(r["depth"])}</td></tr>
-</table>
-<h3>تصنيف الرؤيا</h3>
-<p><span class="badge">{e(r["class"])}</span></p><p style="line-height:1.9">{e(r["class_desc"])}</p>
-<h3>مدخل في المجال</h3><p style="line-height:1.9">{e(r["intro"])}</p>
-{notes}{hits}
-<h3>تفسير الرموز المختارة</h3>{rows}
-{related}
-<h3>الخلاصة</h3><div class="summary">{e(r["summary"])}</div>
-{eti}
-<div class="foot">بُني القاموس على الاتجاهات العامة في كتب التعبير المعروفة (كتعبير الرؤيا المنسوب لابن سيرين، وتعطير الأنام للنابلسي، والإشارات في علم العبارات لابن شاهين، وغيرها) وهو ملخّص اجتهادي وليس نقلاً حرفياً. ويختلف التفسير باختلاف حال الرائي وزمانه، ولا يغني عن استشارة معبّر ثقة.<br>والله أعلم.</div>
+  <div class="doc-header">
+    <div class="doc-kicker">{e(badge_text)} · ميثاق الرؤى والبيانات الكونية</div>
+    <h1>🌙 التقرير التحليلي الشامل لتفسير الرؤيا</h1>
+    <div class="sub">تاريخ الإصدار: {e(r["time"])} · تاريخ الرؤيا (السنة والشهر): {e(r["dream_date"][:7])}</div>
+  </div>
+  <h3>أولاً: البطاقة التعريفية للرائي وظروف المنام</h3>
+  <table class="data-table">
+    <tr><td class="k">اسم الرائي</td><td>{e(r["name"])}</td></tr>
+    <tr><td class="k">الجنس</td><td>{e(r["gender"])}</td></tr>
+    {status_row}{birth_row}
+    <tr><td class="k">مجال الرؤيا الأساسي</td><td>{e(r["cat"])}</td></tr>
+    <tr><td class="k">تاريخ الرؤيا (السنة والشهر)</td><td>{e(r["dream_date"][:7])}</td></tr>
+    <tr><td class="k">وقت المنام المرجّح</td><td>{e(c["dream_time_label"])}</td></tr>
+    <tr><td class="k">التصنيف التأويلي</td><td><b>{e(r["class"])}</b> — {e(r["class_desc"])}</td></tr>
+  </table>
+  <div class="meter-box">
+    <div class="meter-top"><span>ميزان صدق الرؤيا وصفاء الإشارة الكونية</span><span>{c["reliability_score"]}% — {e(c["reliability_label"])}</span></div>
+    <div class="meter-track"><div class="meter-fill" style="width:{c['reliability_score']}%"></div></div>
+    <div class="cosmic-sub">{e(c["dream_time_desc"])}</div>
+  </div>
+  <h3>ثانياً: البصمة الكونية وعلم الحرف والبيانات الفلكية القديمة</h3>
+  <div class="cosmic-grid">
+    <div class="cosmic-cell"><div class="cosmic-label">حساب الجمل الكبير للرؤيا</div><div class="cosmic-val">{c["dream_abjad_total"]}</div><div class="cosmic-sub">الاسم: {c["name_abjad"]} · الرموز: {c["symbols_abjad"]}</div></div>
+    <div class="cosmic-cell"><div class="cosmic-label">الطالع الحرفي للرؤيا</div><div class="cosmic-val">الدرجة {c["zodiac_degree"]} — برج {e(c["zodiac"])}</div><div class="cosmic-sub">تردد الحروف الكلي</div></div>
+    <div class="cosmic-cell"><div class="cosmic-label">المنزلة القمرية الحاكمة</div><div class="cosmic-val">{c["mansion_num"]}. {e(c["mansion_name"])}</div><div class="cosmic-sub">{e(c["mansion_nature"])} · كوكب {e(c["mansion_planet"])}</div></div>
+    <div class="cosmic-cell"><div class="cosmic-label">الطبع الغالب والمكمل</div><div class="cosmic-val">{e(c["dominant_element"].split("(")[0].strip())}</div><div class="cosmic-sub">{e(c["missing_element"])}</div></div>
+    <div class="cosmic-cell"><div class="cosmic-label">الرصد الفيدي (القمر السديري)</div><div class="cosmic-val">{e(c["vedic_moon_sign"])}</div><div class="cosmic-sub">ناكشاترا: {e(c["nakshatra_name"])} · الحاكم: {e(c["vedic_ruler"])}</div></div>
+    <div class="cosmic-cell"><div class="cosmic-label">أركانا مصفوفة القدر للرؤيا</div><div class="cosmic-val">الأركانا #{c["dream_arcana"]}</div><div class="cosmic-sub">{e(c["dream_arcana_desc"])}</div></div>
+  </div>
+  <div class="narrative-box">
+    <b>دلالة المنزلة القمرية في التعبير:</b> {e(c["mansion_dream_meaning"])}<br>
+    <b>توافق الطبائع:</b> {e(c["element_harmony"])}<br>
+    <b>الأفق الزمني للتحقق:</b> {e(c["timing_horizon"])}
+  </div>
+  <h3>ثالثاً: تفكيك الرموز التراثية (ابن سيرين · النابلسي · ابن شاهين)</h3>
+  <p style="line-height:1.9;color:#44403C;">{e(r["intro"])}</p>
+  {rows}
+  <h3>رابعاً: القراءة التركيبية المعمّقة (الذكاء الاصطناعي × الرموز × الأكاشا)</h3>
+  <div class="ai-section"><div class="ai-title">1. الخلاصة التركيبية الشاملة للمشهد</div><p class="ai-body">{e(s.get("executive_synthesis", ""))}</p></div>
+  <div class="ai-section"><div class="ai-title">2. الدلالة الموروثة عند أئمة التعبير</div><p class="ai-body">{e(s.get("classical_tradition_reading", ""))}</p></div>
+  <div class="ai-section"><div class="ai-title">3. التوافق الكوني والتنجيم الفيدي وسجلات الأكاشا</div><p class="ai-body">{e(s.get("cosmic_and_vedic_alignment", ""))}</p></div>
+  <div class="ai-section"><div class="ai-title">4. ميزان علم الحرف والجفر وتوازن العناصر الأربعة</div><p class="ai-body">{e(s.get("letter_science_and_elements", ""))}</p></div>
+  <div class="ai-section"><div class="ai-title">5. البعد النفسي العميق والأنماط اللاواعية</div><p class="ai-body">{e(s.get("psychological_archetypes", ""))}</p></div>
+  <div class="ai-section"><div class="ai-title">6. مسار التحقق الزمني ومؤشرات المرحلة</div><p class="ai-body">{e(s.get("manifestation_timeline", ""))}</p></div>
+  <h3>خامساً: الخلاصة التنفيذية والتوصيات والآداب</h3>
+  <div class="summary-box">{e(r["summary"])}</div>
+  <div class="ai-section" style="margin-top:14px;"><div class="ai-title">الفرص ونقاط الانتباه</div><ul class="clean-list">{warn_opp_html}</ul></div>
+  <div class="ai-section"><div class="ai-title">التوصيات الروحية والعملية المخصّصة</div><ul class="clean-list">{guidance_html}</ul></div>
+  {eti}
+  <div class="foot">صدر هذا التقرير عن منظومة «حِلم» بدمج أصول التعبير التراثية (ابن سيرين، النابلسي، ابن شاهين) مع خوارزميات التحليل الدلالي والذكاء الاصطناعي وحساب الجمل الكبير والمنازل القمرية والرصد الفيدي.<br>التعبير اجتهاد وظن غالب يختلف باختلاف حال الرائي وزمانه، والغيب لله وحده، ولا يغني عن استشارة أهل العلم الثقات. والله أعلم.</div>
 </div></body></html>"""
 
 
 # ═══════════════════════════════════════════════════════════════
-# واجهة تبويب تفسير الأحلام
+# واجهة تبويب تفسير الأحلام المطوّرة
 # ═══════════════════════════════════════════════════════════════
 def dreams_tab():
     st.markdown("""
     <style>
-    .dream-card{background:rgba(127,90,240,.08);border:1px solid rgba(127,90,240,.3);border-radius:14px;padding:12px 18px;margin:8px 0;direction:rtl;text-align:right}
+    .dream-card{background:rgba(30,58,138,.06);border:1px solid rgba(30,58,138,.25);border-radius:12px;padding:14px 18px;margin:8px 0;direction:rtl;text-align:right}
     </style>""", unsafe_allow_html=True)
-    st.header("🌙 مُفسِّر الأحلام")
-    st.caption("تفسير الرؤى وفق أصول التعبير التقليدية، مع تحليل لوصفك الحر للحلم.")
+    st.header("🌙 مُفسِّر الأحلام الكوني الذكي")
+    st.caption("تفسير موسّع يدمج الذكاء الاصطناعي مع أصول التعبير التراثية وعلم الحرف والمنازل القمرية والرصد الفيدي.")
 
     c1, c2, c3 = st.columns([2, 1, 2])
     name = c1.text_input("👤 الاسم", key="d_name", placeholder="اكتب اسمك")
     gender = c2.radio("⚧ الجنس", ["ذكر", "أنثى"], horizontal=True, key="d_gender")
     status = c3.selectbox("💍 الحالة الاجتماعية (اختياري)", STATUS_OPTIONS, key="d_status")
+
+    with st.expander("🌌 ربط الرؤيا بخريطتك الشخصية وتوقيت المنام (يعزّز الدقة الكونية)"):
+        rc1, rc2 = st.columns(2)
+        today_dt = date.today()
+        y_col, m_col = rc1.columns(2)
+        year_list = list(range(today_dt.year - 20, today_dt.year + 2))
+        dream_year = y_col.selectbox("سنة المنام:", year_list, index=year_list.index(today_dt.year), key="d_dream_year")
+        dream_month = m_col.selectbox("شهر المنام:", list(range(1, 13)), index=today_dt.month - 1, key="d_dream_month")
+        dream_date_ym = f"{dream_year:04d}-{dream_month:02d}"
+        time_labels = [w[1] for w in DREAM_TIME_WINDOWS]
+        time_choice = rc2.selectbox("وقت المنام:", time_labels, index=0, key="d_dream_time")
+        dream_time_id = next((w[0] for w in DREAM_TIME_WINDOWS if w[1] == time_choice), "sahar")
+
+        rc3, rc4 = st.columns(2)
+        mother_name = rc3.text_input("اسم الأم (اختياري — لحساب الجفر):", key="d_mother_opt", placeholder="اختياري")
+        link_birth = rc4.checkbox("ربط تاريخ الميلاد بمصفوفة القدر للرؤيا", value=False, key="d_link_birth")
+        birth_date_str = ""
+        if link_birth:
+            b_val = st.date_input("تاريخ ميلاد الرائي:", value=date(1995, 1, 1), min_value=date(1940, 1, 1), key="d_birth_opt")
+            birth_date_str = b_val.strftime("%Y-%m-%d")
 
     cat = st.selectbox("🔮 مجال الحلم", list(DB.keys()), key="d_cat")
     st.caption(f"عدد الرموز المتاحة في هذا المجال: {len(DB[cat]['items'])}")
@@ -1714,17 +2133,9 @@ def dreams_tab():
         label_of = {f"{c.split(' ', 1)[-1]} › {s}": (c, s) for c, s in found}
         extra_labels = st.multiselect("نتائج البحث (اختر ما ينطبق)", list(label_of.keys()), key="d_extra")
         if q and not found:
-            st.info("لم يُعثر على رمز مطابق، جرّب كلمة أخرى أو اكتب التفاصيل في الخانة التالية.")
+            st.info("لم يُعثر على رمز مطابق، جرّب كلمة بحث أخرى.")
 
-    notes = st.text_area("📝 وصف الحلم بكلماتك", key="d_notes", height=110,
-                         placeholder="مثال: رأيت نفسي أعود إلى بيت قديم، وكان الضوء أبيض والماء صافياً، وكان معي شخص لا أعرفه...")
-    st.caption("💡 يحلّل البرنامج وصفك فيستخرج الألوان والأحوال (كالنور والظلام والبكاء والمطر) ويضيف رموزاً مرتبطة من كل المجالات، ثم يعدّل ميزان الخلاصة تبعاً لذلك.")
-
-    f1, f2 = st.columns(2)
-    feeling = f1.radio("💭 شعورك بعد الاستيقاظ", [FEEL_OK, FEEL_BAD, FEEL_MIX], key="d_feel")
-    depth = f2.radio("🛌 عمق النوم", [DEPTH_LIGHT, DEPTH_DEEP], key="d_depth")
-
-    if st.button("🔍 ابحث عن التفسير", key="d_go", use_container_width=True):
+    if st.button("🔍 تحليل وتفسير الحلم الشامل", key="d_go", use_container_width=True):
         pairs = [(cat, s) for s in symbols]
         for lb in extra_labels:
             p = label_of.get(lb)
@@ -1732,28 +2143,39 @@ def dreams_tab():
                 pairs.append(p)
         if not name.strip():
             st.warning("فضلاً اكتب اسمك أولاً.")
-        elif not pairs and not notes.strip():
-            st.warning("اختر رمزاً واحداً على الأقل أو اكتب وصفاً لحلمك.")
+        elif not pairs:
+            st.warning("اختر رمزاً واحداً على الأقل لتفسير حلمك.")
         else:
-            st.session_state["dream_result"] = interpret(name.strip(), gender, status, cat, pairs, depth, feeling, notes)
+            with st.spinner("جاري دمج الرموز التراثية مع البيانات الكونية والذكاء الاصطناعي..."):
+                st.session_state["dream_result"] = interpret(
+                    name.strip(), gender, status, cat, pairs, DEPTH_DEEP, FEEL_MIX, "",
+                    dream_date_str=dream_date_ym,
+                    dream_time_id=dream_time_id,
+                    mother_name=mother_name.strip(),
+                    birth_date_str=birth_date_str,
+                    use_ai=True,
+                )
 
     r = st.session_state.get("dream_result")
     if not r:
         return
     st.divider()
-    st.subheader("📜 نتيجة التفسير")
+    st.subheader("📜 نتيجة التفسير الكوني والرمزي")
     st.info(f"**التصنيف: {r['class']}**\n\n{r['class_desc']}")
     st.markdown(f"<div class='dream-card'>{html.escape(r['intro'])}</div>", unsafe_allow_html=True)
 
-    icon = {"good": "🟢", "warn": "🔴", "mix": "🟠", "neutral": "⚪"}
-    if r["hits"]:
-        st.markdown("**🧩 ما استخرجه البرنامج من وصفك:**")
-        sign = {1: "🟢", -1: "🔴", 0: "⚪"}
-        for h in r["hits"]:
-            st.markdown(f"- {sign[h['pol']]} **{h['label']}**: {h['meaning']}")
-    elif r["notes"].strip():
-        st.caption("لم تُطابق كلمات وصفك أي دلالة في المعجم، جرّب ذكر ألوان أو أماكن أو أحوال أوضح.")
+    c = r["cosmic"]
+    mc1, mc2, mc3 = st.columns(3)
+    mc1.metric("ميزان صدق الرؤيا", f"{c['reliability_score']}%")
+    mc2.metric("الجمل الكبير للرؤيا", str(c["dream_abjad_total"]))
+    mc3.metric("المنزلة القمرية", f"{c['mansion_num']}. {c['mansion_name']}")
 
+    mc4, mc5, mc6 = st.columns(3)
+    mc4.metric("الطبع الغالب", c["dominant_element"].split("(")[0].strip())
+    mc5.metric("القمر الفيدي", c["vedic_moon_sign"].split("(")[0].strip())
+    mc6.metric("أركانا مصفوفة القدر", f"#{c['dream_arcana']}")
+
+    icon = {"good": "🟢", "warn": "🔴", "mix": "🟠", "neutral": "⚪"}
     if r["entries"]:
         st.markdown("**🔮 الرموز المختارة:**")
     for it in r["entries"]:
@@ -1761,11 +2183,20 @@ def dreams_tab():
             st.write(it["meaning"])
             if it["gender"]:
                 st.caption(f"ملاحظة حسب الجنس: {it['gender']}")
-    if r["related"]:
-        st.markdown("**🔗 رموز مرتبطة وردت في وصفك:**")
-        for it in r["related"]:
-            with st.expander(f"{icon[it['tone']]} {it['symbol']} ({it['cat'].split(' ', 1)[-1]})"):
-                st.write(it["meaning"])
+
+    s = r["synthesis"]
+    st.markdown("### 🧠 القراءة التركيبية المعمّقة (AI × الرموز × الأكاشا)")
+    st.write(s.get("executive_synthesis", ""))
+    with st.expander("📖 الدلالة التراثية عند أئمة التعبير", expanded=False):
+        st.write(s.get("classical_tradition_reading", ""))
+    with st.expander("🌌 التوافق الكوني والتنجيم الفيدي وسجلات الأكاشا", expanded=False):
+        st.write(s.get("cosmic_and_vedic_alignment", ""))
+    with st.expander("🔤 ميزان علم الحرف والجفر وتوازن العناصر", expanded=False):
+        st.write(s.get("letter_science_and_elements", ""))
+    with st.expander("🪞 البعد النفسي العميق والأنماط اللاواعية", expanded=False):
+        st.write(s.get("psychological_archetypes", ""))
+    with st.expander("⏳ مسار التحقق الزمني", expanded=False):
+        st.write(s.get("manifestation_timeline", ""))
 
     st.success(r["summary"])
     if r["etiquette"]:
@@ -1773,12 +2204,12 @@ def dreams_tab():
         for x in r["etiquette"]:
             st.markdown(f"- {x}")
 
-    st.markdown("### 🖨️ التقرير القابل للطباعة")
+    st.markdown("### 🖨️ التقرير الموسّع القابل للطباعة")
     report = build_dream_report_html(r)
-    show_html(report, 760)
-    st.download_button("⬇️ تحميل التقرير (HTML قابل للطباعة)", report.encode("utf-8"),
+    show_html(report, 820)
+    st.download_button("⬇️ تحميل التقرير المفصّل (HTML قابل للطباعة)", report.encode("utf-8"),
                        file_name=f"dream_report_{r['name']}.html", mime="text/html", key="d_dl")
-    st.caption("لحفظه PDF: اضغط «طباعة التقرير» ثم اختر «حفظ بصيغة PDF».")
+    st.caption("لحفظه PDF: اضغط «طباعة التقرير المفصّل» ثم اختر «حفظ بصيغة PDF».")
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -1795,4 +2226,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
